@@ -1,0 +1,118 @@
+#!/bin/bash
+# Swap all application windows between the ZenBook Duo's two screens
+# (like ScreenXpert on Windows). Repositioning the outputs via xrandr is
+# not enough: mutter pins windows to their physical monitor, so only the
+# desktops would trade places. Instead we move each window to the other
+# monitor with a plain wmctrl move — mutter keeps maximized/fullscreen
+# windows in that state and resizes them to the destination monitor, so no
+# unmaximize/re-maximize dance is needed (and toggling those states on
+# Electron apps like VS Code is unreliable anyway).
+#
+# Coordinate spaces (important under mutter's x11-randr-fractional-scaling):
+#   - wmctrl -e (write) uses TRUE logical coordinates — correct.
+#   - xwininfo   (read)  uses TRUE logical coordinates — correct.
+#   - wmctrl -l -G (read) reports positions at the display scale factor
+#     (e.g. 2x), so we do NOT use it for geometry — only for the window list.
+# Reading via xwininfo and writing via wmctrl keeps everything in true
+# logical space, independent of the configured display scale.
+set -u
+
+PAD_OUTPUT="DP-3"
+MAIN_OUTPUT="eDP-1"
+MAX_ATTEMPTS=3
+
+notify() {
+    command -v notify-send >/dev/null && notify-send -t 2000 "ScreenPad" "$1" || true
+}
+
+for tool in wmctrl xwininfo xprop; do
+    command -v "$tool" >/dev/null || { notify "brak $tool — uruchom ponownie sudo ./install.sh"; exit 1; }
+done
+if ! xrandr --listmonitors | grep -q "\b${PAD_OUTPUT}\b"; then
+    notify "dolny ekran jest wyłączony — nie ma czego zamieniać"
+    exit 1
+fi
+
+# True-space monitor geometry from xrandr: "WxH+X+Y"
+geo() { xrandr --query | grep "^$1 connected" | grep -oE '[0-9]+x[0-9]+\+[0-9]+\+[0-9]+' | head -1; }
+IFS='x+' read -r MAIN_W MAIN_H MAIN_X MAIN_Y <<< "$(geo "$MAIN_OUTPUT")"
+IFS='x+' read -r PAD_W  PAD_H  PAD_X  PAD_Y  <<< "$(geo "$PAD_OUTPUT")"
+
+win_geo() { # win_geo <id> -> "x y w h" in true logical coords, or nothing
+    xwininfo -id "$1" 2>/dev/null | awk '
+        /Absolute upper-left X/ {x=$NF}
+        /Absolute upper-left Y/ {y=$NF}
+        /Width:/  {w=$NF}
+        /Height:/ {h=$NF}
+        END { if (w!="") print x, y, w, h }'
+}
+
+monitor_of() { # monitor_of <center_y> -> main | pad | none
+    local cy=$1
+    if   (( cy >= PAD_Y  && cy < PAD_Y  + PAD_H  )); then echo pad
+    elif (( cy >= MAIN_Y && cy < MAIN_Y + MAIN_H )); then echo main
+    else echo none; fi
+}
+
+clamp() { local v=$1 lo=$2 hi=$3; (( v < lo )) && v=$lo; (( v > hi )) && v=$hi; echo "$v"; }
+
+# --- Plan the swap once: for each window, its destination monitor + geometry ---
+ids=(); dst=(); nx=(); ny=(); nw=(); nh=()
+
+while read -r id desk _rest; do
+    [[ "$desk" == "-1" ]] && continue   # docks, desktop, sticky chrome
+
+    type=$(xprop -id "$id" _NET_WM_WINDOW_TYPE 2>/dev/null)
+    [[ "$type" == *_DOCK* || "$type" == *_DESKTOP* || "$type" == *_NOTIFICATION* || "$type" == *_TOOLTIP* ]] && continue
+
+    read -r x y w h <<< "$(win_geo "$id")"
+    [[ -z "${h:-}" ]] && continue
+    src=$(monitor_of $(( y + h / 2 )))
+
+    case "$src" in
+        pad)  target=main; src_x=$PAD_X;  src_y=$PAD_Y
+              dst_x=$MAIN_X; dst_y=$MAIN_Y; dst_w=$MAIN_W; dst_h=$MAIN_H ;;
+        main) target=pad;  src_x=$MAIN_X; src_y=$MAIN_Y
+              dst_x=$PAD_X;  dst_y=$PAD_Y;  dst_w=$PAD_W;  dst_h=$PAD_H ;;
+        *)    continue ;;  # not clearly on either screen; leave it alone
+    esac
+
+    state=$(xprop -id "$id" _NET_WM_STATE 2>/dev/null)
+    if [[ "$state" == *MAXIMIZED* || "$state" == *FULLSCREEN* ]]; then
+        # mutter resizes it to the destination monitor; position picks the screen
+        new_x=$dst_x; new_y=$dst_y; new_w=$dst_w; new_h=$dst_h
+    else
+        # floating: keep size, preserve offset within the monitor, clamp to fit
+        new_w=$w; (( new_w > dst_w )) && new_w=$dst_w
+        new_h=$h; (( new_h > dst_h )) && new_h=$dst_h
+        new_x=$(clamp $(( dst_x + x - src_x )) "$dst_x" $(( dst_x + dst_w - new_w )))
+        new_y=$(clamp $(( dst_y + y - src_y )) "$dst_y" $(( dst_y + dst_h - new_h )))
+    fi
+
+    ids+=("$id"); dst+=("$target"); nx+=("$new_x"); ny+=("$new_y"); nw+=("$new_w"); nh+=("$new_h")
+done < <(wmctrl -l)
+
+(( ${#ids[@]} == 0 )) && { notify "brak okien do zamiany"; exit 0; }
+
+# --- Move, then verify; retry any window that didn't reach its target ---
+todo=("${!ids[@]}")
+for (( attempt = 0; attempt < MAX_ATTEMPTS && ${#todo[@]} > 0; attempt++ )); do
+    for i in "${todo[@]}"; do
+        wmctrl -i -r "${ids[$i]}" -e "0,${nx[$i]},${ny[$i]},${nw[$i]},${nh[$i]}"
+    done
+    sleep 0.4
+
+    remaining=()
+    for i in "${todo[@]}"; do
+        read -r _ y _ h <<< "$(win_geo "${ids[$i]}")"
+        [[ -z "${h:-}" ]] && continue
+        [[ "$(monitor_of $(( y + h / 2 )))" != "${dst[$i]}" ]] && remaining+=("$i")
+    done
+    todo=("${remaining[@]}")
+done
+
+if (( ${#todo[@]} > 0 )); then
+    notify "zamieniono, ale ${#todo[@]} okien nie dało się przenieść"
+else
+    notify "okna zamienione (${#ids[@]})"
+fi

@@ -1,0 +1,59 @@
+#!/bin/bash
+# Root helper: controls ScreenPad Plus power/backlight via ASUS WMI (asus-nb-wmi debugfs).
+# Installed to /usr/local/bin and allowed via sudoers NOPASSWD, so the user-facing
+# toggle script can call it from a keyboard shortcut without a password prompt.
+#
+# Usage:
+#   screenpad-wmi on [brightness]   # power on, then set backlight (default 0x80)
+#   screenpad-wmi off               # cut panel power entirely (backlight goes dark)
+#   screenpad-wmi light <0-255>     # set backlight brightness only
+set -eu
+
+DBG=/sys/kernel/debug/asus-nb-wmi
+DEVID_POWER=0x00050031
+DEVID_LIGHT=0x00050032
+
+if [[ $EUID -ne 0 ]]; then
+    echo "screenpad-wmi: must run as root" >&2
+    exit 1
+fi
+if [[ ! -d $DBG ]]; then
+    echo "screenpad-wmi: $DBG not found (is the asus-nb-wmi module loaded?)" >&2
+    exit 1
+fi
+
+wmi_set() { # wmi_set <dev_id> <value> — the DEVS call executes on reading "devs"
+    echo "$1" > "$DBG/dev_id"
+    echo "$2" > "$DBG/ctrl_param"
+    cat "$DBG/devs" > /dev/null
+}
+
+check_brightness() {
+    [[ "$1" =~ ^(0x[0-9a-fA-F]{1,2}|[0-9]{1,3})$ ]] && (( $1 <= 255 )) || {
+        echo "screenpad-wmi: brightness must be 0-255" >&2
+        exit 1
+    }
+}
+
+case "${1:-}" in
+    on)
+        brightness="${2:-0x80}"
+        check_brightness "$brightness"
+        wmi_set "$DEVID_POWER" 1
+        # The panel needs a moment after power-on before it accepts the
+        # backlight write; without it the eDP link never comes back up.
+        sleep 2
+        wmi_set "$DEVID_LIGHT" "$brightness"
+        ;;
+    off)
+        wmi_set "$DEVID_POWER" 0
+        ;;
+    light)
+        check_brightness "${2:-}"
+        wmi_set "$DEVID_LIGHT" "$2"
+        ;;
+    *)
+        echo "Usage: screenpad-wmi on [brightness] | off | light <0-255>" >&2
+        exit 1
+        ;;
+esac

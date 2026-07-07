@@ -1,0 +1,39 @@
+#!/bin/bash
+# Toggle the ASUS ZenBook Duo ScreenPad Plus fully on/off (video output AND
+# panel power/backlight). Bind this to a keyboard shortcut.
+#
+# Off: disable the X output, then cut panel power via WMI so the backlight
+#      actually goes dark (just disabling the output leaves it glowing black).
+# On:  restore panel power, wait for the eDP link to reconnect, re-enable
+#      the output below the main screen.
+set -u
+
+PAD_OUTPUT="DP-3"
+MAIN_OUTPUT="eDP-1"
+DRM_STATUS="/sys/class/drm/card0-${PAD_OUTPUT}/status"
+
+notify() {
+    command -v notify-send >/dev/null && notify-send -t 2000 "ScreenPad" "$1" || true
+}
+
+if xrandr --listmonitors | grep -q "\b${PAD_OUTPUT}\b"; then
+    # Currently active -> turn off
+    xrandr --output "$PAD_OUTPUT" --off
+    sudo -n screenpad-wmi off
+    notify "wyłączony"
+else
+    # Currently off (or disabled in Settings) -> turn on
+    sudo -n screenpad-wmi on
+    # Wait for the connector to come back; `xrandr --query` forces a reprobe.
+    for _ in $(seq 1 10); do
+        xrandr --query | grep -q "^${PAD_OUTPUT} connected" && break
+        sleep 0.5
+    done
+    if xrandr --query | grep -q "^${PAD_OUTPUT} connected"; then
+        xrandr --output "$PAD_OUTPUT" --auto --below "$MAIN_OUTPUT"
+        notify "włączony"
+    else
+        notify "panel nie wrócił — spróbuj jeszcze raz"
+        exit 1
+    fi
+fi

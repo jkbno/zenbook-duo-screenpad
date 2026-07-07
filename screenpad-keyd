@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Listener for the ZenBook Duo's dedicated ScreenPad keys.
+
+The keys near the power button send WMI events the asus-nb-wmi driver (< 6.x)
+doesn't map — they all reach userspace as KEY_UNKNOWN, distinguishable only
+by the MSC_SCAN scancode that precedes each press. So neither hwdb nor X-level
+remapping can tell them apart; this small daemon reads the evdev stream of the
+"Asus WMI hotkeys" device and dispatches on the scancode instead.
+
+Access to the device is granted to the logged-in user by a udev uaccess rule
+(70-screenpad-keys.rules) — no root, no input group needed. Started from
+~/.config/autostart/ so it inherits the session's DISPLAY.
+"""
+import glob
+import os
+import struct
+import subprocess
+import time
+
+DEVICE_NAME = "Asus WMI hotkeys"
+ACTIONS = {
+    0x6A: "screenpad-toggle",  # key with the "screen off" icon
+    0x9C: "screenpad-swap",    # key with the "swap screens" icon
+    # 0x86: "screenpad-toggle",  # uncomment to also bind Fn+F12
+}
+LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "screenpad.lock")
+
+EVENT_FMT = "llHHi"  # sec, usec, type, code, value
+EVENT_SIZE = struct.calcsize(EVENT_FMT)
+EV_KEY, EV_MSC, MSC_SCAN = 0x01, 0x04, 0x04
+
+
+def find_device():
+    for path in glob.glob("/dev/input/event*"):
+        name_file = f"/sys/class/input/{os.path.basename(path)}/device/name"
+        try:
+            with open(name_file) as f:
+                if f.read().strip() == DEVICE_NAME:
+                    return path
+        except OSError:
+            continue
+    return None
+
+
+def listen(path):
+    scancode = None
+    with open(path, "rb", buffering=0) as dev:
+        while True:
+            data = dev.read(EVENT_SIZE)
+            if not data:
+                return
+            _, _, etype, code, value = struct.unpack(EVENT_FMT, data)
+            if etype == EV_MSC and code == MSC_SCAN:
+                scancode = value
+            elif etype == EV_KEY and value == 1 and scancode in ACTIONS:
+                # flock -n: ignore presses while the previous action still runs
+                subprocess.Popen(["flock", "-n", LOCK, ACTIONS[scancode]])
+
+
+def main():
+    while True:
+        path = find_device()
+        if path is None:
+            time.sleep(10)
+            continue
+        try:
+            listen(path)
+        except OSError as e:
+            print(f"screenpad-keyd: {path}: {e}, retrying...", flush=True)
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()
