@@ -1,6 +1,7 @@
 #!/bin/bash
-# Sets up screenpad-keyd to start with the session and starts it now.
-# Also cleans up the GNOME keybinding left by an earlier version of this repo.
+# Sets up screenpad-keyd to start with the session (and starts it now), and an
+# autostart entry that turns the ScreenPad off at login so it doesn't sit there
+# glowing black. Also cleans up the GNOME keybinding left by an earlier version.
 # Run as your normal user (NOT sudo):  ./setup-autostart.sh
 set -eu
 
@@ -17,6 +18,17 @@ Type=Application
 Name=ScreenPad keys
 Comment=Listener for the ZenBook Duo ScreenPad hotkeys
 Exec=/usr/local/bin/screenpad-keyd
+X-GNOME-Autostart-enabled=true
+EOF
+
+# Turn the ScreenPad off at login. The delay lets GNOME finish applying its
+# saved monitor config first, otherwise it can re-enable DP-3 right after us.
+cat > ~/.config/autostart/screenpad-off.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=ScreenPad off at login
+Comment=Turn the ZenBook Duo ScreenPad off after login
+Exec=/bin/bash -c "sleep 5; /usr/local/bin/screenpad-toggle off"
 X-GNOME-Autostart-enabled=true
 EOF
 
@@ -41,3 +53,4 @@ pkill -f '^/usr/bin/env python3 /usr/local/bin/screenpad-keyd|python3? /usr/loca
 nohup /usr/local/bin/screenpad-keyd >/dev/null 2>&1 &
 disown
 echo "screenpad-keyd running (PID $!) and set to autostart with the session."
+echo "ScreenPad will also be turned off automatically at each login."

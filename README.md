@@ -103,9 +103,16 @@ Press the dedicated keys, or run manually:
 
 ```bash
 screenpad-toggle              # full off/on toggle (on takes ~3-4 s)
+screenpad-toggle off          # force off   (used by the login autostart)
+screenpad-toggle on           # force on
 screenpad-swap                # swap content between screens
 sudo screenpad-wmi light 40   # set ScreenPad backlight (0-255)
 ```
+
+`setup-autostart.sh` also installs an autostart entry that runs
+`screenpad-toggle off` a few seconds after login, so the ScreenPad starts
+each session powered down instead of glowing black. Remove
+`~/.config/autostart/screenpad-off.desktop` if you'd rather it stay on.
 
 ## Notes
 

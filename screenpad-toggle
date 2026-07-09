@@ -1,6 +1,10 @@
 #!/bin/bash
-# Toggle the ASUS ZenBook Duo ScreenPad Plus fully on/off (video output AND
-# panel power/backlight). Bind this to a keyboard shortcut.
+# Turn the ASUS ZenBook Duo ScreenPad Plus fully on/off (video output AND
+# panel power/backlight).
+#
+#   screenpad-toggle          toggle based on current state (bind to a key)
+#   screenpad-toggle off      force off (e.g. from autostart at login)
+#   screenpad-toggle on       force on
 #
 # Off: disable the X output, then cut panel power via WMI so the backlight
 #      actually goes dark (just disabling the output leaves it glowing black).
@@ -10,19 +14,20 @@ set -u
 
 PAD_OUTPUT="DP-3"
 MAIN_OUTPUT="eDP-1"
-DRM_STATUS="/sys/class/drm/card0-${PAD_OUTPUT}/status"
 
 notify() {
     command -v notify-send >/dev/null && notify-send -t 2000 "ScreenPad" "$1" || true
 }
 
-if xrandr --listmonitors | grep -q "\b${PAD_OUTPUT}\b"; then
-    # Currently active -> turn off
+is_on() { xrandr --listmonitors | grep -q "\b${PAD_OUTPUT}\b"; }
+
+pad_off() {
     xrandr --output "$PAD_OUTPUT" --off
     sudo -n screenpad-wmi off
     notify "wyłączony"
-else
-    # Currently off (or disabled in Settings) -> turn on
+}
+
+pad_on() {
     sudo -n screenpad-wmi on
     # Wait for the connector to come back; `xrandr --query` forces a reprobe.
     for _ in $(seq 1 10); do
@@ -34,6 +39,13 @@ else
         notify "włączony"
     else
         notify "panel nie wrócił — spróbuj jeszcze raz"
-        exit 1
+        return 1
     fi
-fi
+}
+
+case "${1:-toggle}" in
+    off)    pad_off ;;
+    on)     pad_on ;;
+    toggle) if is_on; then pad_off; else pad_on; fi ;;
+    *)      echo "Usage: screenpad-toggle [on|off|toggle]" >&2; exit 1 ;;
+esac
