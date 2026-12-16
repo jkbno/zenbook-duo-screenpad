@@ -1,5 +1,7 @@
 # zenbook-duo-screenpad
 
+> **Ubuntu 26.04 / Secure Boot / Wayland:** the debugfs helper and `xrandr` calls stop working there. See [docs/migracja-ubuntu-26.04.md](docs/migracja-ubuntu-26.04.md) for the native `asus_screenpad` backlight path (no sudo) and a post-install checklist.
+
 Make the ScreenPad Plus keys of an ASUS ZenBook Duo actually work on Linux:
 
 - **screen-off key** → truly turn the ScreenPad off/on (panel power incl.
