@@ -1,7 +1,8 @@
 # Migracja na Ubuntu 26.04 (Secure Boot, Wayland)
 
-Stan: opis przygotowany na Ubuntu 20.04 / jądrze 5.15, **jeszcze nieprzetestowany na 26.04**.
-Po instalacji przejdź checklistę na dole i popraw skrypty.
+Stan (2026-12-17): **zrobione i działa** na Ubuntu 26.04.1, jądro 7.0, Secure Boot (lockdown=integrity), Wayland.
+Klawisze nadal przychodzą jako `KEY_UNKNOWN` ze scancode `0x6a`/`0x9c`, więc `screenpad-keyd` został bez zmian.
+ScreenPad to w `gdctl` wyjście `DP-1` (nie `DP-3`).
 
 ## Co przestanie działać i dlaczego
 
@@ -70,7 +71,7 @@ sudo evtest                                # kody klawiszy ScreenPada
 
 Potem:
 
-- [ ] `screenpad-toggle`: `sudo -n screenpad-wmi on|off` → zapis do `bl_power`; `xrandr` → `gdctl` (albo usunąć, jeśli wystarczy `bl_power`)
-- [ ] `screenpad-swap`: przepisać na `gdctl`
-- [ ] `install.sh`: zamiast sudoers i `screenpad-wmi` instalować regułę udev z grupą `video`
-- [ ] Jeśli `asus_screenpad` się **nie** pojawi: sprawdzić `dmesg | grep -i asus`; wyłączenie Secure Boot tylko dla debugfs to ostateczność
+- [x] `screenpad-toggle`: zapis do `bl_power` + `gdctl` (zdjęcie / przywrócenie DP-1 w układzie, pod eDP-1)
+- [ ] `screenpad-swap`: pod Waylandem nie da się przesuwać cudzych okien z zewnątrz (wmctrl działa tylko na XWayland); na razie klawisz wyłączony w `screenpad-keyd`
+- [x] `install.sh`: reguła udev `71-screenpad-backlight.rules` + grupa `video`; usuwa stary `screenpad-wmi` i wpis w sudoers
+- [x] (nie dotyczy, `asus_screenpad` jest) Jeśli `asus_screenpad` się **nie** pojawi: sprawdzić `dmesg | grep -i asus`; wyłączenie Secure Boot tylko dla debugfs to ostateczność

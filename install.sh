@@ -1,7 +1,10 @@
 #!/bin/bash
-# Installs the ScreenPad scripts to /usr/local/bin, a sudoers rule so the WMI
-# helper runs without a password prompt, and a udev rule granting the logged-in
-# user access to the hotkeys device. Run from the repo:  sudo ./install.sh
+# Ubuntu 26.04 / Wayland / kernel 6.6+ install. Run from the repo:  sudo ./install.sh
+#
+# - screenpad-toggle and screenpad-keyd go to /usr/local/bin
+# - udev: the logged-in user may read the "Asus WMI hotkeys" device (keys) and
+#   members of `video` may write asus_screenpad's bl_power/brightness (power)
+# - removes the old debugfs helper + NOPASSWD sudoers rule (not needed anymore)
 set -eu
 
 if [[ $EUID -ne 0 ]]; then
@@ -15,46 +18,25 @@ fi
 
 cd "$(dirname "$0")"
 
-# screenpad-swap needs wmctrl (move windows) and xwininfo/xprop (from
-# x11-utils; read true window geometry). Install whatever's missing.
-missing=()
-command -v wmctrl   >/dev/null || missing+=(wmctrl)
-command -v xwininfo >/dev/null || missing+=(x11-utils)
-command -v xprop    >/dev/null || missing+=(x11-utils)
-if (( ${#missing[@]} > 0 )) && command -v apt-get >/dev/null; then
-    apt-get install -y "${missing[@]}"
-fi
-
-install -m 755 -o root -g root screenpad-wmi /usr/local/bin/screenpad-wmi
 install -m 755 -o root -g root screenpad-toggle /usr/local/bin/screenpad-toggle
-install -m 755 -o root -g root screenpad-swap /usr/local/bin/screenpad-swap
 install -m 755 -o root -g root screenpad-keyd /usr/local/bin/screenpad-keyd
 
-# Remove leftovers from the earlier hwdb-based approach (didn't work: the
-# driver's sparse keymap rejects scancodes it doesn't already know).
-if [[ -f /etc/udev/hwdb.d/90-zenbook-screenpad-key.hwdb ]]; then
-    rm -f /etc/udev/hwdb.d/90-zenbook-screenpad-key.hwdb
-    systemd-hwdb update
-fi
+# Leftovers from the Ubuntu 20.04 / debugfs version
+rm -f /usr/local/bin/screenpad-wmi /etc/sudoers.d/screenpad
+rm -f /usr/local/bin/screenpad-swap   # X11-only (wmctrl), see README
 
 install -m 644 -o root -g root 70-screenpad-keys.rules /etc/udev/rules.d/70-screenpad-keys.rules
+install -m 644 -o root -g root 71-screenpad-backlight.rules /etc/udev/rules.d/71-screenpad-backlight.rules
 udevadm control --reload
-udevadm trigger --subsystem-match=input
+udevadm trigger --subsystem-match=input --action=change
+udevadm trigger --subsystem-match=backlight --action=add
 
-SUDOERS=/etc/sudoers.d/screenpad
-echo "$SUDO_USER ALL=(root) NOPASSWD: /usr/local/bin/screenpad-wmi" > "$SUDOERS"
-chmod 0440 "$SUDOERS"
-if ! visudo -cf "$SUDOERS"; then
-    rm -f "$SUDOERS"
-    echo "sudoers validation failed — rule removed, aborting." >&2
-    exit 1
-fi
+usermod -aG video "$SUDO_USER"
 
 echo "Installed:"
-echo "  /usr/local/bin/screenpad-toggle   (full on/off: video output + panel power)"
-echo "  /usr/local/bin/screenpad-swap     (swap content between the two screens)"
+echo "  /usr/local/bin/screenpad-toggle   (gdctl layout + asus_screenpad bl_power)"
 echo "  /usr/local/bin/screenpad-keyd     (listener for the dedicated keys)"
-echo "  /usr/local/bin/screenpad-wmi      (root helper, NOPASSWD via $SUDOERS)"
-echo "  /etc/udev/rules.d/70-screenpad-keys.rules  (device access for the listener)"
+echo "  /etc/udev/rules.d/70-screenpad-keys.rules       (key device access)"
+echo "  /etc/udev/rules.d/71-screenpad-backlight.rules  (bl_power for group video)"
 echo
-echo "Now run as your user:  ./setup-autostart.sh"
+echo "Log out and back in (new group), then run as your user:  ./setup-autostart.sh"

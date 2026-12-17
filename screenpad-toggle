@@ -1,47 +1,67 @@
 #!/bin/bash
-# Turn the ASUS ZenBook Duo ScreenPad Plus fully on/off (video output AND
-# panel power/backlight).
+# Turn the ASUS ZenBook Duo ScreenPad Plus fully on/off (desktop layout AND
+# panel power/backlight). Ubuntu 26.04 / Wayland / kernel 6.6+ version.
 #
 #   screenpad-toggle          toggle based on current state (bind to a key)
 #   screenpad-toggle off      force off (e.g. from autostart at login)
 #   screenpad-toggle on       force on
 #
-# Off: disable the X output, then cut panel power via WMI so the backlight
-#      actually goes dark (just disabling the output leaves it glowing black).
-# On:  restore panel power, wait for the eDP link to reconnect, re-enable
-#      the output below the main screen.
+# Off: drop the ScreenPad from GNOME's monitor layout (gdctl), so windows and
+#      the mouse stay on the main screen, then cut panel power through the
+#      native asus_screenpad backlight device (bl_power=4).
+# On:  restore panel power (bl_power=0; the driver re-applies brightness),
+#      wait for mutter to see the monitor again, put it back below the main one.
+#
+# Needs write access to bl_power: udev rule 71-screenpad-backlight.rules plus
+# membership in the `video` group (see install.sh). No sudo at runtime.
 set -u
 
-PAD_OUTPUT="DP-3"
+PAD_OUTPUT="DP-1"
 MAIN_OUTPUT="eDP-1"
+SCALE="1.25"
+BL=/sys/class/backlight/asus_screenpad
 
 notify() {
     command -v notify-send >/dev/null && notify-send -t 2000 "ScreenPad" "$1" || true
 }
 
-is_on() { xrandr --listmonitors | grep -q "\b${PAD_OUTPUT}\b"; }
+pad_in_layout() {
+    gdctl show 2>/dev/null | sed -n '/^Logical monitors/,$p' | grep -q "\b${PAD_OUTPUT}\b"
+}
+pad_connected() {
+    gdctl show 2>/dev/null | sed -n '1,/^Logical monitors/p' | grep -q "Monitor ${PAD_OUTPUT}\b"
+}
+is_on() { [[ "$(cat "$BL/bl_power")" == 0 ]] && pad_in_layout; }
+
+set_power() {
+    if ! echo "$1" > "$BL/bl_power" 2>/dev/null; then
+        notify "brak uprawnień do $BL/bl_power (grupa video?)"
+        return 1
+    fi
+}
 
 pad_off() {
-    xrandr --output "$PAD_OUTPUT" --off
-    sudo -n screenpad-wmi off
-    notify "wyłączony"
+    pad_in_layout && gdctl set -L --primary -M "$MAIN_OUTPUT" --scale "$SCALE"
+    set_power 4 && notify "wyłączony"
 }
 
 pad_on() {
-    sudo -n screenpad-wmi on
-    # Wait for the connector to come back; `xrandr --query` forces a reprobe.
-    for _ in $(seq 1 10); do
-        xrandr --query | grep -q "^${PAD_OUTPUT} connected" && break
-        sleep 0.5
+    set_power 0 || return 1
+    for _ in $(seq 1 20); do
+        pad_connected && break
+        sleep 0.25
     done
-    if xrandr --query | grep -q "^${PAD_OUTPUT} connected"; then
-        xrandr --output "$PAD_OUTPUT" --auto --below "$MAIN_OUTPUT"
+    if pad_connected; then
+        gdctl set -L --primary -M "$MAIN_OUTPUT" --scale "$SCALE" \
+                  -L -M "$PAD_OUTPUT" --scale "$SCALE" --below "$MAIN_OUTPUT"
         notify "włączony"
     else
         notify "panel nie wrócił — spróbuj jeszcze raz"
         return 1
     fi
 }
+
+[[ -d "$BL" ]] || { notify "brak $BL (stare jądro?)"; exit 1; }
 
 case "${1:-toggle}" in
     off)    pad_off ;;

@@ -20,7 +20,7 @@ import time
 DEVICE_NAME = "Asus WMI hotkeys"
 ACTIONS = {
     0x6A: "screenpad-toggle",  # key with the "screen off" icon
-    0x9C: "screenpad-swap",    # key with the "swap screens" icon
+    # 0x9C: "screenpad-swap",  # "swap screens" key: X11-only for now (wmctrl), off on Wayland
     # 0x86: "screenpad-toggle",  # uncomment to also bind Fn+F12
 }
 LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "screenpad.lock")

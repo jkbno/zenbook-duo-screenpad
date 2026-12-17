@@ -1,6 +1,11 @@
 # zenbook-duo-screenpad
 
-> **Ubuntu 26.04 / Secure Boot / Wayland:** the debugfs helper and `xrandr` calls stop working there. See [docs/migracja-ubuntu-26.04.md](docs/migracja-ubuntu-26.04.md) for the native `asus_screenpad` backlight path (no sudo) and a post-install checklist.
+> **Ubuntu 26.04 / Wayland / kernel 6.6+ (current version):** `screenpad-toggle` now uses
+> the native `asus_screenpad` backlight device (`bl_power`, no debugfs, no sudo) and
+> `gdctl` instead of `xrandr`. Install: `sudo ./install.sh`, log out and back in (group
+> `video`), then `./setup-autostart.sh`. The swap key is disabled for now (`screenpad-swap`
+> is X11-only). Background in [docs/migracja-ubuntu-26.04.md](docs/migracja-ubuntu-26.04.md).
+> The rest of this README describes the original X11 / kernel 5.15 version.
 
 Make the ScreenPad Plus keys of an ASUS ZenBook Duo actually work on Linux:
 
